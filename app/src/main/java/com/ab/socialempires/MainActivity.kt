@@ -1,8 +1,9 @@
+
 package com.ab.socialempires
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -11,61 +12,190 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.app.Activity
+import android.webkit.RenderProcessGoneDetail
+import android.widget.FrameLayout
+import android.graphics.Color
 
 class MainActivity : Activity() {
-    private lateinit var webView: WebView
+
+    private var webView: WebView? = null
+    private lateinit var container: FrameLayout
+
     private val gameUrl = "https://empires.fbgamesweb.com/"
 
     @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.setFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hideSystemUi()
+    private fun createGameView(
+        url: String,
+        savedState: Bundle? = null
+    ) {
 
-        webView = WebView(this)
-        setContentView(webView)
+        val newView = WebView(this)
+        webView = newView
 
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        newView.setBackgroundColor(Color.BLACK)
+        newView.overScrollMode = View.OVER_SCROLL_NEVER
+        newView.isVerticalScrollBarEnabled = false
+        newView.isHorizontalScrollBarEnabled = false
 
-        webView.settings.apply {
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(newView, true)
+        }
+
+        newView.settings.apply {
+
+            // Oyun için gerekli
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
+
+            // Ekran optimizasyonu
+            useWideViewPort = true
+            loadWithOverviewMode = true
+
+            // Yakınlaştırma
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            javaScriptCanOpenWindowsAutomatically = true
+
+            // Gereksiz özellikler
+            javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
+
             allowFileAccess = false
             allowContentAccess = false
+
+            // Medya
             mediaPlaybackRequiresUserGesture = true
+
+            // Önbelleği koru
+            cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+
+            // Görselleri koru, oyun bozulmasın
+            loadsImagesAutomatically = true
+            blockNetworkImage = false
+
+            // Boşta ön çizimi kapat
+            offscreenPreRaster = false
         }
-        webView.webChromeClient = WebChromeClient()
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+
+        newView.webChromeClient = WebChromeClient()
+
+        newView.webViewClient = object : WebViewClient() {
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+
                 val uri = request.url
-                return if (uri.scheme == "https" && uri.host?.endsWith("fbgamesweb.com") == true) {
-                    false
-                } else {
-                    try { startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) { }
-                    true
+                val host = uri.host ?: ""
+
+                val allowed =
+                    uri.scheme == "https" &&
+                    (host == "fbgamesweb.com" ||
+                    host.endsWith(".fbgamesweb.com"))
+
+                if (allowed) return false
+
+                try {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, uri)
+                    )
+                } catch (_: Exception) {
                 }
+
+                return true
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: RenderProcessGoneDetail
+            ): Boolean {
+
+                val lastUrl = view.url
+                    ?.takeIf {
+                        it.startsWith("https://empires.fbgamesweb.com")
+                    } ?: gameUrl
+
+                container.removeView(view)
+
+                view.stopLoading()
+                view.webChromeClient = null
+                view.destroy()
+
+                if (webView === view) {
+                    webView = null
+                }
+
+                // Renderer kapandıysa yeni WebView oluştur
+                createGameView(lastUrl)
+
+                return true
             }
         }
 
-        if (savedInstanceState == null) webView.loadUrl(gameUrl)
-        else webView.restoreState(savedInstanceState)
+        container.addView(
+            newView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
-
+        if (savedState != null) {
+            val restored = newView.restoreState(savedState)
+            if (restored == null) newView.loadUrl(url)
+        } else {
+            newView.loadUrl(url)
+        }
     }
 
-    @Deprecated("Deprecated in Android")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+
+        hideSystemUi()
+
+        container = FrameLayout(this)
+        container.setBackgroundColor(Color.BLACK)
+
+        setContentView(container)
+
+        createGameView(gameUrl, savedInstanceState)
+    }
+
+    override fun onPause() {
+        webView?.onPause()
+        WebView.pauseTimers()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        WebView.resumeTimers()
+        webView?.onResume()
+
+        hideSystemUi()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        webView?.saveState(outState)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) webView.goBack() else super.onBackPressed()
+        val current = webView
+
+        if (current != null && current.canGoBack()) {
+            current.goBack()
+        } else {
+            super.onBackPressed()
+        }
     }
 
     private fun hideSystemUi() {
@@ -82,16 +212,21 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+
         if (hasFocus) hideSystemUi()
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        webView.saveState(outState)
-        super.onSaveInstanceState(outState)
-    }
-
     override fun onDestroy() {
-        webView.destroy()
+        webView?.let {
+            container.removeView(it)
+            it.stopLoading()
+            it.webChromeClient = null
+            it.webViewClient = null
+            it.destroy()
+        }
+
+        webView = null
+
         super.onDestroy()
     }
 }
